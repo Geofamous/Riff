@@ -33,4 +33,5 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.example.riff
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     scheme: {}
