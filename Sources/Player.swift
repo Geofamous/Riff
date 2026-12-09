@@ -1,0 +1,300 @@
+import AVFoundation
+import MediaPlayer
+import UIKit
+import YouTubeKit
+
+enum PlayerError: LocalizedError {
+    case noStream
+    var errorDescription: String? { "No playable audio stream was found for this track." }
+}
+
+/// Streams audio straight from YouTube into AVPlayer. Nothing is saved to the phone.
+@MainActor
+final class Player: ObservableObject {
+    @Published private(set) var queue: [Track] = []
+    @Published private(set) var index = 0
+    @Published private(set) var isPlaying = false
+    @Published private(set) var isLoading = false
+    @Published private(set) var currentTime: Double = 0
+    @Published private(set) var duration: Double = 0
+    @Published var errorMessage: String?
+    @Published var showNowPlaying = false
+
+    var current: Track? { queue.indices.contains(index) ? queue[index] : nil }
+    var hasNext: Bool { index + 1 < queue.count }
+
+    private let player = AVPlayer()
+    private var timeObserver: Any?
+    private var observers: [NSObjectProtocol] = []
+    private var statusObservation: NSKeyValueObservation?
+    private var loadTask: Task<Void, Never>?
+    private var urlCache: [String: (url: URL, expires: Date)] = [:]
+    private var retried: Set<String> = []
+    private var artwork: MPMediaItemArtwork?
+
+    init() {
+        configureAudioSession()
+        configureRemoteCommands()
+
+        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.5, preferredTimescale: 600),
+                                                      queue: .main) { [weak self] time in
+            MainActor.assumeIsolated { self?.tick(time) }
+        }
+
+        let center = NotificationCenter.default
+        observers.append(center.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification,
+                                            object: nil, queue: .main) { [weak self] note in
+            let item = note.object as? AVPlayerItem
+            MainActor.assumeIsolated {
+                guard let self, item === self.player.currentItem else { return }
+                self.trackEnded()
+            }
+        })
+        observers.append(center.addObserver(forName: AVAudioSession.interruptionNotification,
+                                            object: nil, queue: .main) { [weak self] note in
+            let typeRaw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+            let optionsRaw = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt
+            MainActor.assumeIsolated {
+                guard let self, let typeRaw, let type = AVAudioSession.InterruptionType(rawValue: typeRaw) else { return }
+                if type == .began {
+                    self.isPlaying = false
+                    self.updateNowPlaying()
+                } else if let optionsRaw,
+                          AVAudioSession.InterruptionOptions(rawValue: optionsRaw).contains(.shouldResume) {
+                    self.resume()
+                }
+            }
+        })
+    }
+
+    // MARK: - Queue control
+
+    func play(_ tracks: [Track], startAt start: Int = 0) {
+        guard tracks.indices.contains(start) else { return }
+        queue = tracks
+        index = start
+        loadCurrent()
+    }
+
+    func playNext(_ track: Track) {
+        if current == nil { play([track]) } else { queue.insert(track, at: index + 1) }
+    }
+
+    func addToQueue(_ track: Track) {
+        if current == nil { play([track]) } else { queue.append(track) }
+    }
+
+    func jump(to i: Int) {
+        guard queue.indices.contains(i) else { return }
+        index = i
+        loadCurrent()
+    }
+
+    func togglePlayPause() { isPlaying ? pause() : resume() }
+
+    func resume() {
+        guard current != nil, !isLoading else { return }
+        if player.currentItem == nil { loadCurrent(); return }
+        try? AVAudioSession.sharedInstance().setActive(true)
+        player.play()
+        isPlaying = true
+        updateNowPlaying()
+    }
+
+    func pause() {
+        player.pause()
+        isPlaying = false
+        updateNowPlaying()
+    }
+
+    func next() {
+        guard hasNext else { return }
+        index += 1
+        loadCurrent()
+    }
+
+    func previous() {
+        if currentTime > 3 || index == 0 {
+            seek(to: 0)
+        } else {
+            index -= 1
+            loadCurrent()
+        }
+    }
+
+    func seek(to seconds: Double) {
+        currentTime = seconds
+        player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600)) { [weak self] _ in
+            Task { @MainActor in self?.updateNowPlaying() }
+        }
+    }
+
+    // MARK: - Loading
+
+    private func loadCurrent() {
+        guard let track = current else { return }
+        loadTask?.cancel()
+        statusObservation = nil
+        player.pause()
+        player.replaceCurrentItem(with: nil)
+        isLoading = true
+        isPlaying = false
+        currentTime = 0
+        duration = parseDuration(track.duration) ?? 0
+        artwork = nil
+        updateNowPlaying()
+        loadArtwork(for: track)
+
+        loadTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let url = try await self.streamURL(for: track.videoId)
+                guard !Task.isCancelled, self.current?.videoId == track.videoId else { return }
+                self.start(url: url, for: track)
+            } catch {
+                guard !Task.isCancelled, self.current?.videoId == track.videoId else { return }
+                self.fail(track, error)
+            }
+        }
+    }
+
+    private func start(url: URL, for track: Track) {
+        let item = AVPlayerItem(url: url)
+        statusObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
+            guard item.status == .failed else { return }
+            Task { @MainActor in self?.streamFailed(track) }
+        }
+        player.replaceCurrentItem(with: item)
+        try? AVAudioSession.sharedInstance().setActive(true)
+        player.play()
+        isPlaying = true
+        isLoading = false
+        updateNowPlaying()
+        prefetchNext()
+    }
+
+    /// Stream URLs expire after a few hours. If one fails, fetch a fresh URL once before giving up.
+    private func streamFailed(_ track: Track) {
+        guard current?.videoId == track.videoId else { return }
+        urlCache[track.videoId] = nil
+        if retried.insert(track.videoId).inserted {
+            loadCurrent()
+        } else {
+            fail(track, PlayerError.noStream)
+        }
+    }
+
+    private func fail(_ track: Track, _ error: Error) {
+        isLoading = false
+        isPlaying = false
+        errorMessage = "Couldn't play “\(track.title)”. \(error.localizedDescription)"
+        updateNowPlaying()
+    }
+
+    private func trackEnded() {
+        if hasNext {
+            next()
+        } else {
+            isPlaying = false
+            seek(to: 0)
+            player.pause()
+        }
+    }
+
+    /// Picks the highest-bitrate audio-only stream that iOS can play natively (AAC/M4A).
+    private func streamURL(for videoId: String) async throws -> URL {
+        if let cached = urlCache[videoId], cached.expires > Date() { return cached.url }
+        let streams = try await YouTube(videoID: videoId).streams
+        let playable = streams.filter { $0.isNativelyPlayable }
+        guard let best = playable.filterAudioOnly().highestAudioBitrateStream()
+                ?? playable.filter({ $0.includesAudioTrack }).highestAudioBitrateStream()
+        else { throw PlayerError.noStream }
+        try await best.waitUntilAvailable()
+        urlCache[videoId] = (best.url, Date().addingTimeInterval(4 * 60 * 60))
+        return best.url
+    }
+
+    private func prefetchNext() {
+        guard hasNext else { return }
+        let id = queue[index + 1].videoId
+        Task { [weak self] in _ = try? await self?.streamURL(for: id) }
+    }
+
+    private func tick(_ time: CMTime) {
+        guard !isLoading else { return }
+        currentTime = time.seconds.isFinite ? time.seconds : 0
+        if let d = player.currentItem?.duration.seconds, d.isFinite, d > 0, abs(d - duration) > 0.5 {
+            duration = d
+            updateNowPlaying()
+        }
+    }
+
+    // MARK: - Lock screen & Control Center
+
+    private func configureAudioSession() {
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
+    }
+
+    private func configureRemoteCommands() {
+        let center = MPRemoteCommandCenter.shared()
+        center.playCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.resume() }
+            return .success
+        }
+        center.pauseCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.pause() }
+            return .success
+        }
+        center.togglePlayPauseCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.togglePlayPause() }
+            return .success
+        }
+        center.nextTrackCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.next() }
+            return .success
+        }
+        center.previousTrackCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.previous() }
+            return .success
+        }
+        center.changePlaybackPositionCommand.addTarget { [weak self] event in
+            guard let event = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
+            let position = event.positionTime
+            Task { @MainActor in self?.seek(to: position) }
+            return .success
+        }
+    }
+
+    private func updateNowPlaying() {
+        guard let track = current else {
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+            return
+        }
+        var info: [String: Any] = [
+            MPMediaItemPropertyTitle: track.title,
+            MPMediaItemPropertyArtist: track.artist,
+            MPMediaItemPropertyPlaybackDuration: duration,
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: currentTime,
+            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0,
+        ]
+        if let album = track.album { info[MPMediaItemPropertyAlbumTitle] = album }
+        if let artwork { info[MPMediaItemPropertyArtwork] = artwork }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    }
+
+    private func loadArtwork(for track: Track) {
+        guard let url = track.thumbnailURL else { return }
+        Task { [weak self] in
+            guard let result = try? await URLSession.shared.data(from: url),
+                  let image = UIImage(data: result.0) else { return }
+            guard let self, self.current?.videoId == track.videoId else { return }
+            self.artwork = Player.makeArtwork(image)
+            self.updateNowPlaying()
+        }
+    }
+
+    /// Built outside the main actor because iOS may call the image handler on a background thread.
+    nonisolated private static func makeArtwork(_ image: UIImage) -> MPMediaItemArtwork {
+        MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+    }
+}
