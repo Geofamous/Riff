@@ -1,67 +1,143 @@
 import SwiftUI
 
+private let gridColumns = [GridItem(.flexible(), spacing: 16), GridItem(.flexible(), spacing: 16)]
+
 struct LibraryView: View {
     @EnvironmentObject private var library: Library
-    @State private var showingNewPlaylist = false
-    @State private var newName = ""
 
     var body: some View {
-        List {
-            Section {
-                NavigationLink {
-                    LikedSongsView()
-                } label: {
-                    HStack {
-                        Label("Liked Songs", systemImage: "heart.fill")
-                        Spacer()
-                        Text("\(library.liked.count)").foregroundStyle(.secondary)
-                    }
-                }
-            }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                LibraryLink(title: "Playlists", icon: "music.note.list") { PlaylistsView() }
+                LibraryLink(title: "Albums", icon: "square.stack") { AlbumsView() }
+                LibraryLink(title: "Favorite Songs", icon: "star") { LikedSongsView() }
 
-            Section("Playlists") {
-                ForEach(library.playlists) { playlist in
-                    NavigationLink(value: playlist.id) {
-                        HStack(spacing: 12) {
-                            Artwork(url: playlist.tracks.first?.thumbnailURL, size: 48)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(playlist.name).lineLimit(1)
-                                Text("\(playlist.tracks.count) songs")
-                                    .font(.subheadline)
-                                    .foregroundStyle(.secondary)
-                            }
+                Text("Recently Added")
+                    .font(.title2.bold())
+                    .padding(.top, 28)
+                    .padding(.bottom, 12)
+
+                if library.albums.isEmpty {
+                    Text("Albums you add show up here. Find one in Search and tap \(Image(systemName: "plus.circle.fill")).")
+                        .foregroundStyle(.secondary)
+                } else {
+                    LazyVGrid(columns: gridColumns, spacing: 20) {
+                        ForEach(library.albums.prefix(20)) { album in
+                            NavigationLink(value: album) { AlbumTile(album: album) }
+                                .buttonStyle(.plain)
                         }
                     }
                 }
-                .onDelete { library.playlists.remove(atOffsets: $0) }
-
-                Button {
-                    newName = ""
-                    showingNewPlaylist = true
-                } label: {
-                    Label("New Playlist", systemImage: "plus")
-                }
             }
-
-            Section("Albums") {
-                if library.albums.isEmpty {
-                    Text("Albums you save show up here. Tap + on any album.")
-                        .foregroundStyle(.secondary)
-                }
-                ForEach(library.albums) { album in
-                    NavigationLink(value: album) { AlbumRow(album: album) }
-                }
-                .onDelete { library.albums.remove(atOffsets: $0) }
-            }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 24)
         }
         .navigationTitle("Library")
         .navigationDestination(for: Album.self) { AlbumView(album: $0) }
         .navigationDestination(for: UUID.self) { PlaylistView(playlistID: $0) }
-        .alert("New Playlist", isPresented: $showingNewPlaylist) {
-            TextField("Name", text: $newName)
+    }
+}
+
+struct LibraryLink<Destination: View>: View {
+    let title: String
+    let icon: String
+    @ViewBuilder let destination: () -> Destination
+
+    var body: some View {
+        NavigationLink {
+            destination()
+        } label: {
+            HStack(spacing: 14) {
+                Image(systemName: icon)
+                    .font(.title3)
+                    .foregroundStyle(Color.riff)
+                    .frame(width: 30)
+                Text(title).font(.title3)
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.vertical, 12)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .overlay(alignment: .bottom) { Divider().padding(.leading, 44) }
+    }
+}
+
+struct PlaylistsView: View {
+    @EnvironmentObject private var library: Library
+    @State private var showingNew = false
+    @State private var newName = ""
+
+    var body: some View {
+        List {
+            Button {
+                newName = ""
+                showingNew = true
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "plus")
+                        .font(.title2)
+                        .foregroundStyle(Color.riff)
+                        .frame(width: 56, height: 56)
+                        .background(Color(uiColor: .secondarySystemFill), in: RoundedRectangle(cornerRadius: 6))
+                    Text("New Playlist…").foregroundStyle(Color.riff)
+                }
+            }
+            ForEach(library.playlists) { playlist in
+                NavigationLink(value: playlist.id) {
+                    HStack(spacing: 12) {
+                        MosaicArtwork(urls: playlist.tracks.map(\.thumbnailURL), size: 56, corner: 6)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(playlist.name).lineLimit(1)
+                            Text(playlist.tracks.count == 1 ? "1 song" : "\(playlist.tracks.count) songs")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+            .onDelete { library.playlists.remove(atOffsets: $0) }
+        }
+        .listStyle(.plain)
+        .navigationTitle("Playlists")
+        .alert("New Playlist", isPresented: $showingNew) {
+            TextField("Playlist Name", text: $newName)
             Button("Create") { library.createPlaylist(named: newName) }
             Button("Cancel", role: .cancel) {}
         }
+    }
+}
+
+struct AlbumsView: View {
+    @EnvironmentObject private var library: Library
+
+    var body: some View {
+        ScrollView {
+            if library.albums.isEmpty {
+                ContentUnavailableView("No Albums",
+                                       systemImage: "square.stack",
+                                       description: Text("Albums you add from Search appear here."))
+                    .padding(.top, 60)
+            } else {
+                LazyVGrid(columns: gridColumns, spacing: 20) {
+                    ForEach(library.albums) { album in
+                        NavigationLink(value: album) { AlbumTile(album: album) }
+                            .buttonStyle(.plain)
+                            .contextMenu {
+                                Button(role: .destructive) { library.toggleSaved(album) } label: {
+                                    Label("Remove from Library", systemImage: "trash")
+                                }
+                            }
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 24)
+            }
+        }
+        .navigationTitle("Albums")
     }
 }
 
@@ -71,19 +147,34 @@ struct LikedSongsView: View {
 
     var body: some View {
         List {
+            CollectionHeader(title: "Favorite Songs",
+                             subtitle: "",
+                             detail: library.liked.isEmpty ? nil : tracksSummary(library.liked),
+                             tracks: library.liked) {
+                ZStack {
+                    LinearGradient(colors: [Color.riff, Color.riff.opacity(0.55)],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing)
+                    Image(systemName: "star.fill")
+                        .font(.system(size: 80))
+                        .foregroundStyle(.white)
+                }
+                .frame(width: 220, height: 220)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+            }
+            .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 20, trailing: 0))
+
             if library.liked.isEmpty {
-                Text("Long-press any song and choose Like.").foregroundStyle(.secondary)
-            } else {
-                PlayShuffleButtons(tracks: library.liked)
+                Text("Tap \(Image(systemName: "ellipsis")) on any song and choose Favorite.")
+                    .foregroundStyle(.secondary)
             }
             ForEach(Array(library.liked.enumerated()), id: \.offset) { i, track in
-                Button { player.play(library.liked, startAt: i) } label: { TrackRow(track: track) }
-                    .buttonStyle(.plain)
+                TrackRow(track: track) { player.play(library.liked, startAt: i) }
             }
             .onDelete { library.liked.remove(atOffsets: $0) }
         }
         .listStyle(.plain)
-        .navigationTitle("Liked Songs")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -97,22 +188,29 @@ struct PlaylistView: View {
     var body: some View {
         if let playlist = library.playlist(playlistID) {
             List {
+                CollectionHeader(title: playlist.name,
+                                 subtitle: "",
+                                 detail: playlist.tracks.isEmpty ? nil : tracksSummary(playlist.tracks),
+                                 tracks: playlist.tracks) {
+                    MosaicArtwork(urls: playlist.tracks.map(\.thumbnailURL), size: 260, corner: 10)
+                }
+                .listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 20, trailing: 0))
+
                 if playlist.tracks.isEmpty {
-                    Text("Long-press any song and choose Add to Playlist.")
+                    Text("Tap \(Image(systemName: "ellipsis")) on any song and choose Add to a Playlist.")
                         .foregroundStyle(.secondary)
-                } else {
-                    PlayShuffleButtons(tracks: playlist.tracks)
                 }
                 ForEach(Array(playlist.tracks.enumerated()), id: \.offset) { i, track in
-                    Button { player.play(playlist.tracks, startAt: i) } label: { TrackRow(track: track) }
-                        .buttonStyle(.plain)
+                    TrackRow(track: track) { player.play(playlist.tracks, startAt: i) }
                 }
                 .onDelete { library.removeTracks(at: $0, from: playlistID) }
                 .onMove { library.moveTracks(from: $0, to: $1, in: playlistID) }
             }
             .listStyle(.plain)
-            .navigationTitle(playlist.name)
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarTrailing) { EditButton() }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Button {
@@ -125,7 +223,6 @@ struct PlaylistView: View {
                         Image(systemName: "ellipsis.circle")
                     }
                 }
-                ToolbarItem(placement: .topBarTrailing) { EditButton() }
             }
             .alert("Rename Playlist", isPresented: $renaming) {
                 TextField("Name", text: $newName)
@@ -135,24 +232,5 @@ struct PlaylistView: View {
         } else {
             ContentUnavailableView("Playlist not found", systemImage: "music.note.list")
         }
-    }
-}
-
-struct PlayShuffleButtons: View {
-    let tracks: [Track]
-    @EnvironmentObject private var player: Player
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Button { player.play(tracks) } label: {
-                Label("Play", systemImage: "play.fill").frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.borderedProminent)
-            Button { player.play(tracks.shuffled()) } label: {
-                Label("Shuffle", systemImage: "shuffle").frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.bordered)
-        }
-        .listRowSeparator(.hidden)
     }
 }

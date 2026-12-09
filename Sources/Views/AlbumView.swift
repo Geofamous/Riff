@@ -14,35 +14,12 @@ struct AlbumView: View {
     var body: some View {
         let a = shown
         List {
-            VStack(spacing: 12) {
-                Artwork(url: a.thumbnailURL, size: 220, corner: 12)
-                    .shadow(radius: 12)
-                Text(a.title)
-                    .font(.title2.bold())
-                    .multilineTextAlignment(.center)
-                Text(albumSubtitle(a))
-                    .foregroundStyle(.secondary)
-                HStack(spacing: 12) {
-                    Button { player.play(a.tracks) } label: {
-                        Label("Play", systemImage: "play.fill").frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-
-                    Button { player.play(a.tracks.shuffled()) } label: {
-                        Label("Shuffle", systemImage: "shuffle").frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.bordered)
-
-                    Button { library.toggleSaved(a) } label: {
-                        Image(systemName: library.isSaved(a) ? "checkmark" : "plus")
-                    }
-                    .buttonStyle(.bordered)
-                    .accessibilityLabel(library.isSaved(a) ? "Remove from Library" : "Add to Library")
-                }
-                .disabled(a.tracks.isEmpty)
+            CollectionHeader(title: a.title, subtitle: a.artist, detail: a.year, tracks: a.tracks) {
+                SquareArtwork(url: a.thumbnailURL, corner: 10)
+                    .frame(width: 260)
             }
-            .frame(maxWidth: .infinity)
             .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 20, trailing: 0))
 
             if a.tracks.isEmpty && errorText == nil {
                 HStack { Spacer(); ProgressView(); Spacer() }
@@ -53,14 +30,30 @@ struct AlbumView: View {
             }
 
             ForEach(Array(a.tracks.enumerated()), id: \.offset) { i, track in
-                Button { player.play(a.tracks, startAt: i) } label: {
-                    TrackRow(track: track, number: i + 1)
-                }
-                .buttonStyle(.plain)
+                TrackRow(track: track, number: i + 1) { player.play(a.tracks, startAt: i) }
+            }
+
+            if !a.tracks.isEmpty {
+                Text(tracksSummary(a.tracks))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .listRowSeparator(.hidden)
+                    .padding(.top, 8)
             }
         }
         .listStyle(.plain)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { library.toggleSaved(a) } label: {
+                    Image(systemName: library.isSaved(a) ? "checkmark.circle.fill" : "plus.circle.fill")
+                        .symbolRenderingMode(.hierarchical)
+                        .font(.title3)
+                }
+                .disabled(a.tracks.isEmpty)
+                .accessibilityLabel(library.isSaved(a) ? "Remove from Library" : "Add to Library")
+            }
+        }
         .task(id: album.id) { await load() }
     }
 

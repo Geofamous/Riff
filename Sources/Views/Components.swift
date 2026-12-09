@@ -1,5 +1,15 @@
 import SwiftUI
+import AVKit
+import MediaPlayer
 
+extension Color {
+    /// Red-pink accent in the style of Apple's music app.
+    static let riff = Color(red: 0.98, green: 0.18, blue: 0.29)
+}
+
+// MARK: - Artwork
+
+/// Fixed-size square artwork.
 struct Artwork: View {
     let url: URL?
     var size: CGFloat = 48
@@ -11,54 +21,154 @@ struct Artwork: View {
                 image.resizable().scaledToFill()
             } else {
                 ZStack {
-                    Color.gray.opacity(0.25)
-                    Image(systemName: "music.note").foregroundStyle(.secondary)
+                    Color(uiColor: .secondarySystemFill)
+                    Image(systemName: "music.note")
+                        .font(.system(size: size * 0.35))
+                        .foregroundStyle(.secondary)
                 }
             }
         }
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: corner))
+        .overlay(RoundedRectangle(cornerRadius: corner).strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
     }
 }
+
+/// Square artwork that fills the available width.
+struct SquareArtwork: View {
+    let url: URL?
+    var corner: CGFloat = 8
+
+    var body: some View {
+        Color(uiColor: .secondarySystemFill)
+            .aspectRatio(1, contentMode: .fit)
+            .overlay {
+                AsyncImage(url: url) { phase in
+                    if let image = phase.image {
+                        image.resizable().scaledToFill()
+                    } else {
+                        Image(systemName: "music.note")
+                            .font(.largeTitle)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: corner))
+    }
+}
+
+/// Playlist cover: a 2x2 grid of song artwork, like Apple's playlists.
+struct MosaicArtwork: View {
+    let urls: [URL?]
+    var size: CGFloat
+    var corner: CGFloat = 8
+
+    var body: some View {
+        let images = uniqueURLs
+        Group {
+            if images.count >= 4 {
+                let half = size / 2
+                VStack(spacing: 0) {
+                    HStack(spacing: 0) {
+                        Artwork(url: images[0], size: half, corner: 0)
+                        Artwork(url: images[1], size: half, corner: 0)
+                    }
+                    HStack(spacing: 0) {
+                        Artwork(url: images[2], size: half, corner: 0)
+                        Artwork(url: images[3], size: half, corner: 0)
+                    }
+                }
+            } else if let first = images.first {
+                Artwork(url: first, size: size, corner: 0)
+            } else {
+                ZStack {
+                    LinearGradient(colors: [Color.riff, Color.riff.opacity(0.55)],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing)
+                    Image(systemName: "music.note.list")
+                        .font(.system(size: size * 0.35))
+                        .foregroundStyle(.white)
+                }
+                .frame(width: size, height: size)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: corner))
+    }
+
+    private var uniqueURLs: [URL] {
+        var seen = Set<URL>()
+        return urls.compactMap { $0 }.filter { seen.insert($0).inserted }.prefix(4).map { $0 }
+    }
+}
+
+// MARK: - Rows & tiles
 
 struct TrackRow: View {
     let track: Track
     var number: Int? = nil
     var showsMenu = true
+    var action: () -> Void = {}
     @EnvironmentObject private var player: Player
 
+    private var isCurrent: Bool { player.current?.videoId == track.videoId }
+
     var body: some View {
-        let row = HStack(spacing: 12) {
-            if let number {
-                Text("\(number)")
+        HStack(spacing: 8) {
+            HStack(spacing: 12) {
+                if let number {
+                    ZStack {
+                        if isCurrent {
+                            Image(systemName: "waveform")
+                                .foregroundStyle(Color.riff)
+                                .symbolEffect(.variableColor.iterative, isActive: player.isPlaying)
+                        } else {
+                            Text("\(number)").foregroundStyle(.secondary)
+                        }
+                    }
                     .font(.subheadline.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .frame(width: 28)
-            } else {
-                Artwork(url: track.thumbnailURL)
+                    .frame(width: 24)
+                } else {
+                    Artwork(url: track.thumbnailURL, size: 48, corner: 6)
+                        .overlay {
+                            if isCurrent {
+                                ZStack {
+                                    RoundedRectangle(cornerRadius: 6).fill(.black.opacity(0.35))
+                                    Image(systemName: "waveform")
+                                        .foregroundStyle(.white)
+                                        .symbolEffect(.variableColor.iterative, isActive: player.isPlaying)
+                                }
+                            }
+                        }
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(track.title)
+                        .lineLimit(1)
+                        .foregroundStyle(isCurrent ? Color.riff : Color.primary)
+                    if number == nil {
+                        Text(track.artist)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 0)
             }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(track.title)
-                    .lineLimit(1)
-                    .foregroundStyle(player.current?.videoId == track.videoId ? Color.accentColor : Color.primary)
-                Text(track.artist)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 8)
-            if let duration = track.duration {
-                Text(duration)
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
+            .contentShape(Rectangle())
+            .onTapGesture(perform: action)
+
+            if showsMenu {
+                Menu {
+                    TrackMenuItems(track: track)
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 32, height: 40)
+                        .contentShape(Rectangle())
+                }
             }
         }
-        .contentShape(Rectangle())
-
-        if showsMenu {
-            row.contextMenu { TrackMenuItems(track: track) }
-        } else {
-            row
+        .contextMenu {
+            if showsMenu { TrackMenuItems(track: track) }
         }
     }
 }
@@ -70,18 +180,19 @@ struct TrackMenuItems: View {
 
     var body: some View {
         Button { player.playNext(track) } label: {
-            Label("Play Next", systemImage: "text.insert")
+            Label("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward")
         }
         Button { player.addToQueue(track) } label: {
-            Label("Add to Queue", systemImage: "text.append")
+            Label("Play Last", systemImage: "text.line.last.and.arrowtriangle.forward")
+        }
+        Divider()
+        Button { library.trackToAddToPlaylist = track } label: {
+            Label("Add to a Playlist…", systemImage: "text.badge.plus")
         }
         Button { library.toggleLike(track) } label: {
             library.isLiked(track)
-                ? Label("Remove from Liked", systemImage: "heart.slash")
-                : Label("Like", systemImage: "heart")
-        }
-        Button { library.trackToAddToPlaylist = track } label: {
-            Label("Add to Playlist…", systemImage: "music.note.list")
+                ? Label("Undo Favorite", systemImage: "star.slash")
+                : Label("Favorite", systemImage: "star")
         }
     }
 }
@@ -91,7 +202,7 @@ struct AlbumRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Artwork(url: album.thumbnailURL, size: 56)
+            Artwork(url: album.thumbnailURL, size: 56, corner: 6)
             VStack(alignment: .leading, spacing: 2) {
                 Text(album.title).lineLimit(1)
                 Text(albumSubtitle(album))
@@ -103,9 +214,113 @@ struct AlbumRow: View {
     }
 }
 
-func albumSubtitle(_ album: Album) -> String {
-    [album.artist, album.year ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+struct AlbumTile: View {
+    let album: Album
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            SquareArtwork(url: album.thumbnailURL)
+                .padding(.bottom, 4)
+            Text(album.title)
+                .font(.subheadline)
+                .lineLimit(1)
+            Text(album.artist)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+    }
 }
+
+func albumSubtitle(_ album: Album) -> String {
+    ["Album", album.artist, album.year ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+}
+
+// MARK: - Album / playlist header
+
+struct CollectionHeader<Art: View>: View {
+    let title: String
+    let subtitle: String
+    var detail: String? = nil
+    let tracks: [Track]
+    @ViewBuilder let art: () -> Art
+    @EnvironmentObject private var player: Player
+
+    var body: some View {
+        VStack(spacing: 4) {
+            art()
+                .shadow(color: .black.opacity(0.25), radius: 16, y: 8)
+                .padding(.bottom, 14)
+            Text(title)
+                .font(.title2.bold())
+                .multilineTextAlignment(.center)
+            if !subtitle.isEmpty {
+                Text(subtitle)
+                    .font(.title3)
+                    .foregroundStyle(Color.riff)
+                    .multilineTextAlignment(.center)
+            }
+            if let detail, !detail.isEmpty {
+                Text(detail)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .textCase(.uppercase)
+            }
+            HStack(spacing: 14) {
+                PillButton(title: "Play", icon: "play.fill") { player.play(tracks) }
+                PillButton(title: "Shuffle", icon: "shuffle") { player.play(tracks.shuffled()) }
+            }
+            .padding(.top, 14)
+            .disabled(tracks.isEmpty)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal)
+    }
+}
+
+struct PillButton: View {
+    let title: String
+    let icon: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Label(title, systemImage: icon)
+                .font(.body.weight(.semibold))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 12)
+                .foregroundStyle(Color.riff)
+                .background(Color(uiColor: .secondarySystemFill), in: RoundedRectangle(cornerRadius: 10))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+// MARK: - System controls
+
+/// The system volume slider (moves with the phone's volume buttons).
+struct VolumeSlider: UIViewRepresentable {
+    func makeUIView(context: Context) -> MPVolumeView {
+        let view = MPVolumeView(frame: .zero)
+        view.tintColor = .white
+        return view
+    }
+    func updateUIView(_ uiView: MPVolumeView, context: Context) {}
+}
+
+/// The AirPlay / Bluetooth output picker.
+struct AirPlayButton: UIViewRepresentable {
+    func makeUIView(context: Context) -> AVRoutePickerView {
+        let view = AVRoutePickerView()
+        view.tintColor = UIColor.white.withAlphaComponent(0.7)
+        view.activeTintColor = .white
+        view.prioritizesVideoDevices = false
+        return view
+    }
+    func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
+}
+
+// MARK: - Add to playlist
 
 struct AddToPlaylistSheet: View {
     let track: Track
@@ -118,7 +333,7 @@ struct AddToPlaylistSheet: View {
             List {
                 Section {
                     HStack {
-                        TextField("New playlist name", text: $newName)
+                        TextField("New Playlist", text: $newName)
                         Button("Create") {
                             let playlist = library.createPlaylist(named: newName)
                             library.add(track, to: playlist.id)
@@ -128,13 +343,14 @@ struct AddToPlaylistSheet: View {
                     }
                 }
                 if !library.playlists.isEmpty {
-                    Section("Your Playlists") {
+                    Section("Playlists") {
                         ForEach(library.playlists) { playlist in
                             Button {
                                 library.add(track, to: playlist.id)
                                 dismiss()
                             } label: {
-                                HStack {
+                                HStack(spacing: 12) {
+                                    MosaicArtwork(urls: playlist.tracks.map(\.thumbnailURL), size: 44, corner: 6)
                                     Text(playlist.name).foregroundStyle(.primary)
                                     Spacer()
                                     Text("\(playlist.tracks.count)").foregroundStyle(.secondary)

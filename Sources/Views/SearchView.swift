@@ -8,6 +8,7 @@ struct SearchView: View {
     }
 
     @EnvironmentObject private var player: Player
+    @AppStorage("recentSearches") private var recentRaw = ""
     @State private var query = ""
     @State private var kind: Kind = .songs
     @State private var songs: [Track] = []
@@ -16,13 +17,18 @@ struct SearchView: View {
     @State private var errorText: String?
     @State private var searchTask: Task<Void, Never>?
 
+    private var recents: [String] { recentRaw.split(separator: "\n").map(String.init) }
+    private var hasResults: Bool { !songs.isEmpty || !albums.isEmpty }
+
     var body: some View {
         List {
-            Picker("Type", selection: $kind) {
-                ForEach(Kind.allCases) { Text($0.rawValue).tag($0) }
+            if hasResults || isSearching || errorText != nil {
+                Picker("Type", selection: $kind) {
+                    ForEach(Kind.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .listRowSeparator(.hidden)
             }
-            .pickerStyle(.segmented)
-            .listRowSeparator(.hidden)
 
             if isSearching {
                 HStack { Spacer(); ProgressView(); Spacer() }
@@ -32,11 +38,34 @@ struct SearchView: View {
                 Text(errorText).foregroundStyle(.secondary)
             }
 
+            if !hasResults && !isSearching && errorText == nil && !recents.isEmpty {
+                Section {
+                    ForEach(recents, id: \.self) { recent in
+                        Button {
+                            query = recent
+                            search()
+                        } label: {
+                            Text(recent).foregroundStyle(Color.riff)
+                        }
+                    }
+                } header: {
+                    HStack {
+                        Text("Recently Searched")
+                            .font(.title3.bold())
+                            .foregroundStyle(.primary)
+                            .textCase(nil)
+                        Spacer()
+                        Button("Clear") { recentRaw = "" }
+                            .font(.subheadline)
+                            .textCase(nil)
+                    }
+                }
+            }
+
             switch kind {
             case .songs:
                 ForEach(Array(songs.enumerated()), id: \.offset) { i, track in
-                    Button { player.play(songs, startAt: i) } label: { TrackRow(track: track) }
-                        .buttonStyle(.plain)
+                    TrackRow(track: track) { player.play(songs, startAt: i) }
                 }
             case .albums:
                 ForEach(albums) { album in
@@ -46,22 +75,38 @@ struct SearchView: View {
         }
         .listStyle(.plain)
         .navigationTitle("Search")
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Songs, albums, artists")
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Artists, Songs, Albums")
         .onSubmit(of: .search) { search() }
         .onChange(of: kind) { search() }
-        .navigationDestination(for: Album.self) { AlbumView(album: $0) }
-        .overlay {
-            if songs.isEmpty && albums.isEmpty && !isSearching && errorText == nil {
-                ContentUnavailableView("Search YouTube Music",
-                                       systemImage: "magnifyingglass",
-                                       description: Text("Find songs to play and albums to save."))
+        .onChange(of: query) {
+            if query.isEmpty {
+                searchTask?.cancel()
+                songs = []
+                albums = []
+                errorText = nil
+                isSearching = false
             }
         }
+        .navigationDestination(for: Album.self) { AlbumView(album: $0) }
+        .overlay {
+            if !hasResults && !isSearching && errorText == nil && recents.isEmpty {
+                ContentUnavailableView("Search",
+                                       systemImage: "magnifyingglass",
+                                       description: Text("Find songs to play and albums to add to your library."))
+            }
+        }
+    }
+
+    private func remember(_ q: String) {
+        var list = recents.filter { $0.caseInsensitiveCompare(q) != .orderedSame }
+        list.insert(q, at: 0)
+        recentRaw = list.prefix(10).joined(separator: "\n")
     }
 
     private func search() {
         let q = query.trimmingCharacters(in: .whitespaces)
         guard !q.isEmpty else { return }
+        remember(q)
         searchTask?.cancel()
         isSearching = true
         errorText = nil
