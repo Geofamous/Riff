@@ -36,6 +36,14 @@ func formatTime(_ seconds: Double) -> String {
         : String(format: "%d:%02d", s / 60, s % 60)
 }
 
+/// "12 songs, 47 minutes"
+func tracksSummary(_ tracks: [Track]) -> String {
+    let total = tracks.compactMap { parseDuration($0.duration) }.reduce(0, +)
+    let songs = tracks.count == 1 ? "1 song" : "\(tracks.count) songs"
+    let minutes = Int((total / 60).rounded())
+    return total > 0 ? "\(songs), \(minutes) minute\(minutes == 1 ? "" : "s")" : songs
+}
+
 /// "3:45" -> 225
 func parseDuration(_ text: String?) -> Double? {
     guard let text else { return nil }

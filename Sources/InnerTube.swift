@@ -6,8 +6,8 @@ enum InnerTubeError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .http(let code): return "YouTube Music returned HTTP \(code)."
-        case .unexpected: return "Unexpected response from YouTube Music."
+        case .http(let code): return "The music service returned an error (HTTP \(code))."
+        case .unexpected: return "Unexpected response from the music service."
         }
     }
 }

@@ -10,8 +10,7 @@ struct RiffApp: App {
             RootView()
                 .environmentObject(library)
                 .environmentObject(player)
-                .preferredColorScheme(.dark)
-                .tint(.pink)
+                .tint(.riff)
         }
     }
 }
@@ -22,14 +21,15 @@ struct RootView: View {
 
     var body: some View {
         TabView {
-            NavigationStack { SearchView() }
-                .safeAreaInset(edge: .bottom) { MiniPlayer() }
-                .tabItem { Label("Search", systemImage: "magnifyingglass") }
-
             NavigationStack { LibraryView() }
-                .safeAreaInset(edge: .bottom) { MiniPlayer() }
+                .legacyMiniPlayerInset()
                 .tabItem { Label("Library", systemImage: "square.stack.fill") }
+
+            NavigationStack { SearchView() }
+                .legacyMiniPlayerInset()
+                .tabItem { Label("Search", systemImage: "magnifyingglass") }
         }
+        .miniPlayerAccessory()
         .sheet(isPresented: $player.showNowPlaying) { NowPlayingView() }
         .sheet(item: $library.trackToAddToPlaylist) { AddToPlaylistSheet(track: $0) }
         .alert("Playback problem",
@@ -41,6 +41,30 @@ struct RootView: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text(player.errorMessage ?? "")
+        }
+    }
+}
+
+extension View {
+    /// iOS 26+: the mini player sits in the tab bar's glass accessory slot, like Apple Music.
+    @ViewBuilder
+    func miniPlayerAccessory() -> some View {
+        if #available(iOS 26.0, *) {
+            self
+                .tabViewBottomAccessory { MiniPlayer(inAccessory: true) }
+                .tabBarMinimizeBehavior(.onScrollDown)
+        } else {
+            self
+        }
+    }
+
+    /// Older iOS: a floating mini player above the tab bar.
+    @ViewBuilder
+    func legacyMiniPlayerInset() -> some View {
+        if #available(iOS 26.0, *) {
+            self
+        } else {
+            self.safeAreaInset(edge: .bottom) { LegacyMiniPlayer() }
         }
     }
 }
