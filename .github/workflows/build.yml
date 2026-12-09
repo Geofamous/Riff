@@ -9,10 +9,16 @@ jobs:
   build:
     runs-on: macos-26-intel
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Install XcodeGen
         run: brew install xcodegen
+
+      - name: Draw app icon
+        run: |
+          python3 -m venv /tmp/iconenv
+          /tmp/iconenv/bin/pip install --quiet pillow
+          /tmp/iconenv/bin/python tools/make_icon.py Sources/Assets.xcassets/AppIcon.appiconset/icon.png
 
       - name: Generate Xcode project
         run: xcodegen generate
@@ -32,7 +38,7 @@ jobs:
           cp -R build/Build/Products/Release-iphoneos/Riff.app Payload/
           zip -qry Riff.ipa Payload
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: Riff-ipa
           path: Riff.ipa
