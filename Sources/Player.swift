@@ -21,6 +21,8 @@ final class Player: ObservableObject {
     @Published var showNowPlaying = false
     /// Best artwork for the current song (official cover once it has been found).
     @Published private(set) var artworkURL: URL?
+    /// Lyrics for the current song.
+    @Published private(set) var lyrics: LyricsState = .idle
 
     var current: Track? { queue.indices.contains(index) ? queue[index] : nil }
     var hasNext: Bool { index + 1 < queue.count }
@@ -33,12 +35,14 @@ final class Player: ObservableObject {
     private var urlCache: [String: (url: URL, expires: Date)] = [:]
     private var retried: Set<String> = []
     private var artwork: MPMediaItemArtwork?
+    private var lyricsCache: [String: LyricsState] = [:]
+    private var lyricsTask: Task<Void, Never>?
 
     init() {
         configureAudioSession()
         configureRemoteCommands()
 
-        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.5, preferredTimescale: 600),
+        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.25, preferredTimescale: 600),
                                                       queue: .main) { [weak self] time in
             MainActor.assumeIsolated { self?.tick(time) }
         }
@@ -147,6 +151,7 @@ final class Player: ObservableObject {
         artworkURL = track.thumbnailURL
         updateNowPlaying()
         loadArtwork(for: track)
+        loadLyrics(for: track)
 
         loadTask = Task { [weak self] in
             guard let self else { return }
@@ -285,6 +290,22 @@ final class Player: ObservableObject {
         if let number = track.trackNumber { info[MPMediaItemPropertyAlbumTrackNumber] = number }
         if let artwork { info[MPMediaItemPropertyArtwork] = artwork }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    }
+
+    private func loadLyrics(for track: Track) {
+        lyricsTask?.cancel()
+        if let cached = lyricsCache[track.videoId] {
+            lyrics = cached
+            return
+        }
+        lyrics = .loading
+        let duration = parseDuration(track.duration) ?? 0
+        lyricsTask = Task { [weak self] in
+            let result = await LyricsService.fetch(for: track, duration: duration)
+            guard let self, !Task.isCancelled, self.current?.videoId == track.videoId else { return }
+            self.lyricsCache[track.videoId] = result
+            self.lyrics = result
+        }
     }
 
     private func loadArtwork(for track: Track) {
