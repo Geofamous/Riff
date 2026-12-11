@@ -75,6 +75,7 @@ struct NowPlayingView: View {
     @EnvironmentObject private var library: Library
     @Environment(\.dismiss) private var dismiss
     @State private var showQueue = false
+    @State private var showLyrics = false
     @State private var trackForPlaylist: Track?
 
     var body: some View {
@@ -90,6 +91,13 @@ struct NowPlayingView: View {
             if let track = player.current {
                 if showQueue {
                     queue(for: track)
+                } else if showLyrics {
+                    VStack(alignment: .leading, spacing: 10) {
+                        compactHeader(for: track)
+                        LyricsView()
+                    }
+                    .frame(maxHeight: .infinity, alignment: .top)
+                    .padding(.bottom, 12)
                 } else {
                     Spacer(minLength: 0)
                     SquareArtwork(url: player.artworkURL ?? track.thumbnailURL, corner: 12)
@@ -203,16 +211,26 @@ struct NowPlayingView: View {
     private func bottomBar(for track: Track) -> some View {
         HStack {
             Spacer()
-            Button { library.toggleLike(track) } label: {
-                Image(systemName: library.isLiked(track) ? "star.fill" : "star")
+            Button {
+                withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
+                    showLyrics.toggle()
+                    if showLyrics { showQueue = false }
+                }
+            } label: {
+                Image(systemName: "quote.bubble")
                     .font(.title3)
                     .frame(width: 40, height: 36)
+                    .background(showLyrics ? Color.white.opacity(0.25) : Color.clear,
+                                in: RoundedRectangle(cornerRadius: 8))
             }
             Spacer()
             AirPlayButton().frame(width: 40, height: 36)
             Spacer()
             Button {
-                withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { showQueue.toggle() }
+                withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
+                    showQueue.toggle()
+                    if showQueue { showLyrics = false }
+                }
             } label: {
                 Image(systemName: "list.bullet")
                     .font(.title3)
@@ -224,6 +242,23 @@ struct NowPlayingView: View {
         }
         .buttonStyle(.plain)
         .foregroundStyle(.white.opacity(0.75))
+    }
+
+    private func compactHeader(for track: Track) -> some View {
+        HStack(spacing: 12) {
+            Artwork(url: player.artworkURL ?? track.thumbnailURL, size: 56, corner: 8)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(track.title).font(.headline).lineLimit(1)
+                Text(track.artist).foregroundStyle(.white.opacity(0.65)).lineLimit(1)
+            }
+            Spacer()
+            Button { library.toggleLike(track) } label: {
+                Image(systemName: library.isLiked(track) ? "star.fill" : "star")
+                    .font(.title3)
+                    .frame(width: 36, height: 36)
+            }
+            .buttonStyle(.plain)
+        }
     }
 
     private func queue(for track: Track) -> some View {
@@ -268,6 +303,95 @@ struct NowPlayingView: View {
         }
         .frame(maxHeight: .infinity, alignment: .top)
         .padding(.bottom, 16)
+    }
+}
+
+// MARK: - Lyrics
+
+struct LyricsView: View {
+    @EnvironmentObject private var player: Player
+
+    var body: some View {
+        switch player.lyrics {
+        case .idle, .loading:
+            ProgressView()
+                .tint(.white)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .unavailable:
+            VStack(spacing: 10) {
+                Image(systemName: "quote.bubble").font(.largeTitle)
+                Text("Lyrics aren't available for this song.")
+            }
+            .foregroundStyle(.white.opacity(0.6))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .plain(let text):
+            ScrollView(showsIndicators: false) {
+                Text(text)
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.85))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 16)
+            }
+        case .synced(let lines):
+            SyncedLyricsView(lines: lines)
+        }
+    }
+}
+
+/// Apple-Music-style lyrics: the current line is bright and scrolls into place;
+/// tap any line to jump there.
+struct SyncedLyricsView: View {
+    let lines: [LyricLine]
+    @EnvironmentObject private var player: Player
+
+    private var currentIndex: Int? {
+        let t = player.currentTime + 0.25          // tiny lead so the line lights up on the beat
+        return lines.lastIndex { $0.time <= t }
+    }
+
+    var body: some View {
+        let current = currentIndex
+        ScrollViewReader { proxy in
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 22) {
+                    Color.clear.frame(height: 30)
+                    ForEach(lines) { line in
+                        let isCurrent = line.id == current
+                        Text(line.text.isEmpty ? "• • •" : line.text)
+                            .font(.system(size: 28, weight: .bold))
+                            .foregroundStyle(.white.opacity(isCurrent ? 1 : 0.38))
+                            .blur(radius: isCurrent ? 0 : 0.7)
+                            .scaleEffect(isCurrent ? 1 : 0.96, anchor: .leading)
+                            .multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                            .id(line.id)
+                            .onTapGesture {
+                                player.seek(to: line.time)
+                                if !player.isPlaying { player.resume() }
+                            }
+                            .animation(.easeInOut(duration: 0.35), value: isCurrent)
+                    }
+                    Color.clear.frame(height: 320)
+                }
+            }
+            .onAppear {
+                if let current { proxy.scrollTo(current, anchor: UnitPoint(x: 0, y: 0.25)) }
+            }
+            .onChange(of: current) {
+                guard let current else { return }
+                withAnimation(.spring(response: 0.55, dampingFraction: 0.9)) {
+                    proxy.scrollTo(current, anchor: UnitPoint(x: 0, y: 0.25))
+                }
+            }
+        }
+        .mask(
+            LinearGradient(stops: [.init(color: .clear, location: 0),
+                                   .init(color: .black, location: 0.07),
+                                   .init(color: .black, location: 0.85),
+                                   .init(color: .clear, location: 1)],
+                           startPoint: .top, endPoint: .bottom)
+        )
     }
 }
 
