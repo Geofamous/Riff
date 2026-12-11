@@ -75,14 +75,29 @@ enum InnerTube {
             return track
         }
 
-        return Album(browseId: browseId,
-                     title: albumTitle,
-                     artist: artist,
-                     year: year,
-                     thumbnailURL: art,
-                     tracks: tracks,
-                     kind: kind,
-                     explicit: hasExplicitBadge(header) || tracks.contains { $0.isExplicit })
+        var result = Album(browseId: browseId,
+                           title: albumTitle,
+                           artist: artist,
+                           year: year,
+                           thumbnailURL: art,
+                           tracks: tracks,
+                           kind: kind,
+                           explicit: hasExplicitBadge(header) || tracks.contains { $0.isExplicit })
+
+        // Swap in the official cover and release details when Apple's catalog has a clear match.
+        if let info = await OfficialCatalog.shared.info(for: result.artKey) {
+            result.thumbnailURL = info.artworkURL
+            result.year = result.year ?? info.year
+            result.genre = info.genre
+            result.tracks = result.tracks.map { (track: Track) -> Track in
+                var t = track
+                t.thumbnailURL = info.artworkURL
+                t.year = t.year ?? info.year
+                t.genre = info.genre
+                return t
+            }
+        }
+        return result
     }
 
     // MARK: - Networking

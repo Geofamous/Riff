@@ -22,7 +22,10 @@ final class Library: ObservableObject {
     private let fileURL = URL.documentsDirectory.appending(path: "library.json")
     private var isLoading = false
 
-    init() { load() }
+    init() {
+        load()
+        Task { await upgradeArtwork() }
+    }
 
     // MARK: Albums
 
@@ -84,6 +87,7 @@ final class Library: ObservableObject {
         }
         songs.insert(saved, at: 0)
         enrich(saved)
+        applyOfficialArt(saved)
     }
 
     func removeSong(_ track: Track) {
@@ -103,6 +107,62 @@ final class Library: ObservableObject {
             }
             if let i = liked.firstIndex(where: { $0.videoId == track.videoId }) {
                 liked[i] = liked[i].enriched(from: match)
+            }
+        }
+    }
+
+    // MARK: Official artwork
+
+    /// Replaces a song's artwork everywhere it's saved with the official cover.
+    private func applyOfficialArt(_ track: Track) {
+        Task {
+            guard let info = await OfficialCatalog.shared.info(for: track.artKey) else { return }
+            setOfficial(info, forVideoId: track.videoId)
+        }
+    }
+
+    private func setOfficial(_ info: OfficialInfo, forVideoId id: String) {
+        func fix(_ t: Track) -> Track {
+            guard t.videoId == id, t.thumbnailURL != info.artworkURL else { return t }
+            var u = t
+            u.thumbnailURL = info.artworkURL
+            if u.year == nil { u.year = info.year }
+            if u.genre == nil { u.genre = info.genre }
+            return u
+        }
+        if songs.contains(where: { $0.videoId == id }) { songs = songs.map(fix) }
+        if liked.contains(where: { $0.videoId == id }) { liked = liked.map(fix) }
+        if playlists.contains(where: { $0.tracks.contains { $0.videoId == id } }) {
+            playlists = playlists.map { (p: Playlist) -> Playlist in
+                var q = p
+                q.tracks = q.tracks.map(fix)
+                return q
+            }
+        }
+    }
+
+    /// One pass over everything saved before official artwork existed.
+    private func upgradeArtwork() async {
+        for album in albums {
+            guard let info = await OfficialCatalog.shared.info(for: album.artKey),
+                  let i = albums.firstIndex(where: { $0.id == album.id }),
+                  albums[i].thumbnailURL != info.artworkURL else { continue }
+            var a = albums[i]
+            a.thumbnailURL = info.artworkURL
+            a.year = a.year ?? info.year
+            a.genre = a.genre ?? info.genre
+            a.tracks = a.tracks.map { (track: Track) -> Track in
+                var t = track
+                t.thumbnailURL = info.artworkURL
+                return t
+            }
+            albums[i] = a
+        }
+        var seen = Set<String>()
+        let loose = (songs + liked + playlists.flatMap(\.tracks)).filter { seen.insert($0.videoId).inserted }
+        for track in loose {
+            if let info = await OfficialCatalog.shared.info(for: track.artKey) {
+                setOfficial(info, forVideoId: track.videoId)
             }
         }
     }
@@ -146,7 +206,7 @@ final class Library: ObservableObject {
             t.addedAt = Date()
             liked.insert(t, at: 0)
             // Favoriting a song also adds it to your library.
-            if !isInLibrary(track) { addSong(track) } else { enrich(t) }
+            if !isInLibrary(track) { addSong(track) } else { enrich(t); applyOfficialArt(t) }
         }
     }
 
@@ -171,6 +231,7 @@ final class Library: ObservableObject {
     func add(_ track: Track, to id: UUID) {
         guard let i = playlists.firstIndex(where: { $0.id == id }) else { return }
         playlists[i].tracks.append(track)
+        applyOfficialArt(track)
     }
 
     func removeTracks(at offsets: IndexSet, from id: UUID) {

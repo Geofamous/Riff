@@ -15,6 +15,7 @@ struct Track: Identifiable, Codable, Hashable {
     var trackNumber: Int?
     var explicit: Bool?
     var addedAt: Date?
+    var genre: String?
 
     var isExplicit: Bool { explicit ?? false }
 
@@ -29,6 +30,7 @@ struct Track: Identifiable, Codable, Hashable {
         if t.albumArtist == nil { t.albumArtist = other.albumArtist }
         if t.year == nil { t.year = other.year }
         if t.trackNumber == nil { t.trackNumber = other.trackNumber }
+        if t.genre == nil { t.genre = other.genre }
         if t.explicit == nil || other.explicit == true { t.explicit = other.explicit ?? t.explicit }
         return t
     }
@@ -45,6 +47,7 @@ struct Album: Identifiable, Codable, Hashable {
     var kind: String?          // "Album", "EP", "Single"…
     var explicit: Bool?
     var addedAt: Date?
+    var genre: String?
 
     var isExplicit: Bool { explicit ?? tracks.contains { $0.isExplicit } }
 }

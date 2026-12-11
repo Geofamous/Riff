@@ -19,6 +19,8 @@ final class Player: ObservableObject {
     @Published private(set) var duration: Double = 0
     @Published var errorMessage: String?
     @Published var showNowPlaying = false
+    /// Best artwork for the current song (official cover once it has been found).
+    @Published private(set) var artworkURL: URL?
 
     var current: Track? { queue.indices.contains(index) ? queue[index] : nil }
     var hasNext: Bool { index + 1 < queue.count }
@@ -142,6 +144,7 @@ final class Player: ObservableObject {
         currentTime = 0
         duration = parseDuration(track.duration) ?? 0
         artwork = nil
+        artworkURL = track.thumbnailURL
         updateNowPlaying()
         loadArtwork(for: track)
 
@@ -285,11 +288,14 @@ final class Player: ObservableObject {
     }
 
     private func loadArtwork(for track: Track) {
-        guard let url = track.thumbnailURL else { return }
         Task { [weak self] in
-            guard let result = try? await URLSession.shared.data(from: url),
-                  let image = UIImage(data: result.0) else { return }
+            let official = await OfficialCatalog.shared.info(for: track.artKey)?.artworkURL
             guard let self, self.current?.videoId == track.videoId else { return }
+            if let official { self.artworkURL = official }
+            guard let url = official ?? track.thumbnailURL,
+                  let result = try? await URLSession.shared.data(from: url),
+                  let image = UIImage(data: result.0) else { return }
+            guard self.current?.videoId == track.videoId else { return }
             self.artwork = Player.makeArtwork(image)
             self.updateNowPlaying()
         }
