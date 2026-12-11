@@ -41,6 +41,19 @@ enum InnerTube {
             .filter { seen.insert($0.browseId).inserted }
     }
 
+    /// Autofill: what YouTube Music suggests for a partly typed search.
+    static func suggestions(_ input: String) async throws -> [String] {
+        let json = try await post("music/get_search_suggestions", ["input": input])
+        var seen = Set<String>()
+        return findAll("searchSuggestionRenderer", in: json)
+            .compactMap { item -> String? in
+                if let q = dig(item, "navigationEndpoint", "searchEndpoint", "query") as? String { return q }
+                let t = text(item["suggestion"])
+                return t.isEmpty ? nil : t
+            }
+            .filter { seen.insert($0.lowercased()).inserted }
+    }
+
     static func album(_ browseId: String) async throws -> Album {
         let json = try await post("browse", ["browseId": browseId])
         let header = findAll("musicResponsiveHeaderRenderer", in: json).first
