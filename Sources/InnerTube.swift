@@ -41,6 +41,14 @@ enum InnerTube {
             .filter { seen.insert($0.browseId).inserted }
     }
 
+    /// The real length of a song in seconds, for songs whose list entry didn't include it.
+    static func lengthSeconds(_ videoId: String) async -> Double? {
+        guard let json = try? await post("player", ["videoId": videoId]),
+              let text = dig(json, "videoDetails", "lengthSeconds") as? String,
+              let seconds = Double(text), seconds > 0 else { return nil }
+        return seconds
+    }
+
     /// Autofill: what YouTube Music suggests for a partly typed search.
     static func suggestions(_ input: String) async throws -> [String] {
         let json = try await post("music/get_search_suggestions", ["input": input])

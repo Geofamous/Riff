@@ -38,6 +38,16 @@ final class Player: ObservableObject {
     private var lyricsCache: [String: LyricsState] = [:]
     private var lyricsTask: Task<Void, Never>?
 
+    // Song length and clock.
+    // YouTube's audio files often make the iPhone report double the real length, so the
+    // length from YouTube Music always wins. If the iPhone's clock also runs at double
+    // speed, `timeScale` corrects it (checked against real time a few seconds in).
+    private var knownDuration: Double?
+    private var timeScale: Double = 1
+    private var clockCheck: (wall: Date, media: Double)?
+    private var clockChecked = false
+    private var endHandled = false
+
     init() {
         configureAudioSession()
         configureRemoteCommands()
@@ -130,7 +140,9 @@ final class Player: ObservableObject {
 
     func seek(to seconds: Double) {
         currentTime = seconds
-        player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600)) { [weak self] _ in
+        clockCheck = nil
+        endHandled = false
+        player.seek(to: CMTime(seconds: seconds / timeScale, preferredTimescale: 600)) { [weak self] _ in
             Task { @MainActor in self?.updateNowPlaying() }
         }
     }
@@ -146,7 +158,13 @@ final class Player: ObservableObject {
         isLoading = true
         isPlaying = false
         currentTime = 0
-        duration = parseDuration(track.duration) ?? 0
+        knownDuration = parseDuration(track.duration)
+        duration = knownDuration ?? 0
+        timeScale = 1
+        clockCheck = nil
+        clockChecked = false
+        endHandled = false
+        if knownDuration == nil { loadLength(for: track) }
         artwork = nil
         artworkURL = track.thumbnailURL
         updateNowPlaying()
@@ -200,6 +218,8 @@ final class Player: ObservableObject {
     }
 
     private func trackEnded() {
+        guard !endHandled else { return }
+        endHandled = true
         if hasNext {
             next()
         } else {
@@ -230,10 +250,48 @@ final class Player: ObservableObject {
 
     private func tick(_ time: CMTime) {
         guard !isLoading else { return }
-        currentTime = time.seconds.isFinite ? time.seconds : 0
-        if let d = player.currentItem?.duration.seconds, d.isFinite, d > 0, abs(d - duration) > 0.5 {
-            duration = d
-            updateNowPlaying()
+        let media = time.seconds.isFinite ? time.seconds : 0
+        checkClock(media)
+        currentTime = media * timeScale
+
+        if knownDuration == nil, let d = player.currentItem?.duration.seconds, d.isFinite, d > 0 {
+            let real = d * timeScale
+            if abs(real - duration) > 0.5 {
+                duration = real
+                updateNowPlaying()
+            }
+        }
+
+        // The file may claim to be longer than the song really is, so finish on the real length.
+        if let known = knownDuration, isPlaying, currentTime >= known - 0.3 {
+            trackEnded()
+        }
+    }
+
+    /// Compares the player's clock with real time once per song.
+    private func checkClock(_ media: Double) {
+        guard !clockChecked, isPlaying, player.timeControlStatus == .playing else {
+            if player.timeControlStatus != .playing { clockCheck = nil }
+            return
+        }
+        guard let start = clockCheck else {
+            clockCheck = (Date(), media)
+            return
+        }
+        let wall = Date().timeIntervalSince(start.wall)
+        guard wall >= 4 else { return }
+        let rate = (media - start.media) / wall
+        if rate > 1.7 && rate < 2.3 { timeScale = 0.5 }
+        clockChecked = true
+    }
+
+    private func loadLength(for track: Track) {
+        Task { [weak self] in
+            guard let seconds = await InnerTube.lengthSeconds(track.videoId),
+                  let self, self.current?.videoId == track.videoId else { return }
+            self.knownDuration = seconds
+            self.duration = seconds
+            self.updateNowPlaying()
         }
     }
 
