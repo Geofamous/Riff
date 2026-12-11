@@ -45,9 +45,12 @@ struct Artwork: View {
     let url: URL?
     var size: CGFloat = 48
     var corner: CGFloat = 6
+    /// When set, the official cover is looked up and replaces `url` once found.
+    var key: ArtKey? = nil
+    @State private var official: URL?
 
     var body: some View {
-        AsyncImage(url: url) { phase in
+        AsyncImage(url: official ?? url) { phase in
             if let image = phase.image {
                 image.resizable().scaledToFill()
             } else {
@@ -62,6 +65,9 @@ struct Artwork: View {
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: corner))
         .overlay(RoundedRectangle(cornerRadius: corner).strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
+        .task(id: key) {
+            if let key { official = await OfficialCatalog.shared.info(for: key)?.artworkURL }
+        }
     }
 }
 
@@ -69,12 +75,14 @@ struct Artwork: View {
 struct SquareArtwork: View {
     let url: URL?
     var corner: CGFloat = 8
+    var key: ArtKey? = nil
+    @State private var official: URL?
 
     var body: some View {
         Color(uiColor: .secondarySystemFill)
             .aspectRatio(1, contentMode: .fit)
             .overlay {
-                AsyncImage(url: url) { phase in
+                AsyncImage(url: official ?? url) { phase in
                     if let image = phase.image {
                         image.resizable().scaledToFill()
                     } else {
@@ -85,6 +93,9 @@ struct SquareArtwork: View {
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: corner))
+            .task(id: key) {
+                if let key { official = await OfficialCatalog.shared.info(for: key)?.artworkURL }
+            }
     }
 }
 
@@ -158,7 +169,7 @@ struct TrackRow: View {
                     .font(.subheadline.monospacedDigit())
                     .frame(width: 24)
                 } else {
-                    Artwork(url: track.thumbnailURL, size: 48, corner: 6)
+                    Artwork(url: track.thumbnailURL, size: 48, corner: 6, key: track.artKey)
                         .overlay {
                             if isCurrent {
                                 ZStack {
@@ -259,7 +270,7 @@ struct AlbumRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Artwork(url: album.thumbnailURL, size: 56, corner: 6)
+            Artwork(url: album.thumbnailURL, size: 56, corner: 6, key: album.artKey)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 4) {
                     Text(album.title).lineLimit(1)
@@ -279,7 +290,7 @@ struct AlbumTile: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            SquareArtwork(url: album.thumbnailURL)
+            SquareArtwork(url: album.thumbnailURL, key: album.artKey)
                 .padding(.bottom, 4)
             HStack(spacing: 4) {
                 Text(album.title)
@@ -301,7 +312,7 @@ struct SongTile: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            SquareArtwork(url: track.thumbnailURL)
+            SquareArtwork(url: track.thumbnailURL, key: track.artKey)
                 .overlay(alignment: .bottomTrailing) {
                     Image(systemName: "music.note")
                         .font(.caption.weight(.semibold))

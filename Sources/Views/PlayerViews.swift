@@ -9,7 +9,7 @@ struct MiniPlayer: View {
     var body: some View {
         let track = player.current
         HStack(spacing: 12) {
-            Artwork(url: track?.thumbnailURL, size: inAccessory ? 32 : 44, corner: inAccessory ? 6 : 8)
+            Artwork(url: player.artworkURL ?? track?.thumbnailURL, size: inAccessory ? 32 : 44, corner: inAccessory ? 6 : 8)
             VStack(alignment: .leading, spacing: 0) {
                 Text(track?.title ?? "Not Playing")
                     .font(.subheadline.weight(.medium))
@@ -92,7 +92,7 @@ struct NowPlayingView: View {
                     queue(for: track)
                 } else {
                     Spacer(minLength: 0)
-                    SquareArtwork(url: track.thumbnailURL, corner: 12)
+                    SquareArtwork(url: player.artworkURL ?? track.thumbnailURL, corner: 12)
                         .shadow(color: .black.opacity(0.4), radius: 24, y: 12)
                         .scaleEffect(player.isPlaying || player.isLoading ? 1 : 0.8)
                         .animation(.spring(response: 0.45, dampingFraction: 0.7), value: player.isPlaying)
@@ -134,7 +134,7 @@ struct NowPlayingView: View {
         .padding(.horizontal, 28)
         .padding(.bottom, 12)
         .foregroundStyle(.white)
-        .background { NowPlayingBackground(url: player.current?.thumbnailURL) }
+        .background { NowPlayingBackground(url: player.artworkURL ?? player.current?.thumbnailURL) }
         .environment(\.colorScheme, .dark)
         .presentationBackground(.black)
         .sheet(item: $trackForPlaylist) { AddToPlaylistSheet(track: $0) }
@@ -229,7 +229,7 @@ struct NowPlayingView: View {
     private func queue(for track: Track) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
-                Artwork(url: track.thumbnailURL, size: 64, corner: 8)
+                Artwork(url: player.artworkURL ?? track.thumbnailURL, size: 64, corner: 8)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(track.title).font(.headline).lineLimit(1)
                     Text(track.artist).foregroundStyle(.white.opacity(0.65)).lineLimit(1)
@@ -248,7 +248,7 @@ struct NowPlayingView: View {
                     LazyVStack(spacing: 0) {
                         ForEach(upNext, id: \.offset) { item in
                             HStack(spacing: 12) {
-                                Artwork(url: item.element.thumbnailURL, size: 44, corner: 6)
+                                Artwork(url: item.element.thumbnailURL, size: 44, corner: 6, key: item.element.artKey)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(item.element.title).lineLimit(1)
                                     Text(item.element.artist)

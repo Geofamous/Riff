@@ -16,7 +16,7 @@ struct AlbumView: View {
         List {
             CollectionHeader(title: a.title,
                              subtitle: a.artist,
-                             detail: [a.kind ?? "Album", a.year ?? ""].filter { !$0.isEmpty }.joined(separator: " · "),
+                             detail: [a.kind ?? "Album", a.genre ?? "", a.year ?? ""].filter { !$0.isEmpty }.joined(separator: " · "),
                              explicit: a.isExplicit,
                              tracks: a.tracks) {
                 SquareArtwork(url: a.thumbnailURL, corner: 10)
