@@ -278,6 +278,8 @@ final class Player: ObservableObject {
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0,
         ]
         if let album = track.album { info[MPMediaItemPropertyAlbumTitle] = album }
+        if let albumArtist = track.albumArtist { info[MPMediaItemPropertyAlbumArtist] = albumArtist }
+        if let number = track.trackNumber { info[MPMediaItemPropertyAlbumTrackNumber] = number }
         if let artwork { info[MPMediaItemPropertyArtwork] = artwork }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }

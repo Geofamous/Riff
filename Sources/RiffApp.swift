@@ -18,14 +18,18 @@ struct RiffApp: App {
 struct RootView: View {
     @EnvironmentObject private var player: Player
     @EnvironmentObject private var library: Library
+    @State private var libraryPath = NavigationPath()
+    @State private var searchPath = NavigationPath()
 
     var body: some View {
         TabView {
-            NavigationStack { LibraryView() }
+            NavigationStack(path: $libraryPath) { LibraryView() }
+                .environment(\.openAlbum, OpenAlbumAction { libraryPath.append($0) })
                 .legacyMiniPlayerInset()
                 .tabItem { Label("Library", systemImage: "square.stack.fill") }
 
-            NavigationStack { SearchView() }
+            NavigationStack(path: $searchPath) { SearchView() }
+                .environment(\.openAlbum, OpenAlbumAction { searchPath.append($0) })
                 .legacyMiniPlayerInset()
                 .tabItem { Label("Search", systemImage: "magnifyingglass") }
         }

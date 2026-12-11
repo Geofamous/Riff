@@ -9,6 +9,29 @@ struct Track: Identifiable, Codable, Hashable {
     var albumId: String?
     var thumbnailURL: URL?
     var duration: String?
+    // Extra metadata (all optional so older saved libraries still load)
+    var albumArtist: String?
+    var year: String?
+    var trackNumber: Int?
+    var explicit: Bool?
+    var addedAt: Date?
+
+    var isExplicit: Bool { explicit ?? false }
+
+    /// Fills in anything this track is missing from a richer copy of the same song
+    /// (for example the version on its album page).
+    func enriched(from other: Track) -> Track {
+        var t = self
+        if t.album == nil { t.album = other.album }
+        if t.albumId == nil { t.albumId = other.albumId }
+        if let art = other.thumbnailURL { t.thumbnailURL = art }   // album art beats video stills
+        if t.duration == nil { t.duration = other.duration }
+        if t.albumArtist == nil { t.albumArtist = other.albumArtist }
+        if t.year == nil { t.year = other.year }
+        if t.trackNumber == nil { t.trackNumber = other.trackNumber }
+        if t.explicit == nil || other.explicit == true { t.explicit = other.explicit ?? t.explicit }
+        return t
+    }
 }
 
 struct Album: Identifiable, Codable, Hashable {
@@ -19,6 +42,11 @@ struct Album: Identifiable, Codable, Hashable {
     var year: String?
     var thumbnailURL: URL?
     var tracks: [Track] = []
+    var kind: String?          // "Album", "EP", "Single"…
+    var explicit: Bool?
+    var addedAt: Date?
+
+    var isExplicit: Bool { explicit ?? tracks.contains { $0.isExplicit } }
 }
 
 struct Playlist: Identifiable, Codable, Hashable {

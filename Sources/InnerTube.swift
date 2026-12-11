@@ -54,20 +54,35 @@ enum InnerTube {
             artist = subtitleRuns.filter(isArtist).compactMap { $0["text"] as? String }.joined(separator: ", ")
         }
         let year = subtitleRuns.compactMap { $0["text"] as? String }.first(where: isYear)
+        let kind = subtitleRuns.compactMap { $0["text"] as? String }.first(where: isAlbumKind)
         let art = bestThumbnail(in: header)
+        let albumTitle = title.isEmpty ? "Unknown album" : title
 
         let trackRoot = dig(json, "contents", "twoColumnBrowseResultsRenderer", "secondaryContents") ?? json
         var seen = Set<String>()
-        let tracks = findAll("musicResponsiveListItemRenderer", in: trackRoot)
-            .compactMap { parseTrack($0, fallbackArtist: artist, album: title, albumId: browseId, fallbackArt: art) }
-            .filter { seen.insert($0.videoId).inserted }
+        var position = 0
+        let tracks: [Track] = findAll("musicResponsiveListItemRenderer", in: trackRoot).compactMap { item in
+            position += 1
+            guard var track = parseTrack(item, fallbackArtist: artist, album: albumTitle, albumId: browseId, fallbackArt: art),
+                  seen.insert(track.videoId).inserted else { return nil }
+            // Every song on an album page carries the album's details.
+            track.album = albumTitle
+            track.albumId = browseId
+            track.albumArtist = artist
+            track.year = year
+            track.thumbnailURL = art ?? track.thumbnailURL
+            track.trackNumber = Int(text(item["index"]).trimmingCharacters(in: .whitespaces)) ?? position
+            return track
+        }
 
         return Album(browseId: browseId,
-                     title: title.isEmpty ? "Unknown album" : title,
+                     title: albumTitle,
                      artist: artist,
                      year: year,
                      thumbnailURL: art,
-                     tracks: tracks)
+                     tracks: tracks,
+                     kind: kind,
+                     explicit: hasExplicitBadge(header) || tracks.contains { $0.isExplicit })
     }
 
     // MARK: - Networking
@@ -153,7 +168,9 @@ enum InnerTube {
                      album: albumName,
                      albumId: albumBrowseId,
                      thumbnailURL: bestThumbnail(in: item) ?? fallbackArt,
-                     duration: duration)
+                     duration: duration,
+                     year: plain.first(where: isYear),
+                     explicit: hasExplicitBadge(item))
     }
 
     private static func parseAlbumItem(_ item: [String: Any]) -> Album? {
@@ -166,11 +183,23 @@ enum InnerTube {
         let artist = info.filter(isArtist).compactMap { $0["text"] as? String }.joined(separator: ", ")
         let year = info.compactMap { $0["text"] as? String }.first(where: isYear)
 
+        let kind = info.compactMap { $0["text"] as? String }.first(where: isAlbumKind)
+
         return Album(browseId: id,
                      title: title.isEmpty ? "Unknown album" : title,
                      artist: artist,
                      year: year,
-                     thumbnailURL: bestThumbnail(in: item))
+                     thumbnailURL: bestThumbnail(in: item),
+                     kind: kind,
+                     explicit: hasExplicitBadge(item))
+    }
+
+    private static func hasExplicitBadge(_ obj: Any?) -> Bool {
+        findStrings("iconType", in: obj).contains("MUSIC_EXPLICIT_BADGE")
+    }
+
+    private static func isAlbumKind(_ s: String) -> Bool {
+        ["Album", "EP", "Single", "Compilation", "Live album", "Mixtape", "Soundtrack"].contains(s)
     }
 
     // MARK: - JSON helpers
