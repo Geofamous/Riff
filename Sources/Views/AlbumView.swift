@@ -14,7 +14,11 @@ struct AlbumView: View {
     var body: some View {
         let a = shown
         List {
-            CollectionHeader(title: a.title, subtitle: a.artist, detail: a.year, tracks: a.tracks) {
+            CollectionHeader(title: a.title,
+                             subtitle: a.artist,
+                             detail: [a.kind ?? "Album", a.year ?? ""].filter { !$0.isEmpty }.joined(separator: " · "),
+                             explicit: a.isExplicit,
+                             tracks: a.tracks) {
                 SquareArtwork(url: a.thumbnailURL, corner: 10)
                     .frame(width: 260)
             }
@@ -30,15 +34,18 @@ struct AlbumView: View {
             }
 
             ForEach(Array(a.tracks.enumerated()), id: \.offset) { i, track in
-                TrackRow(track: track, number: i + 1) { player.play(a.tracks, startAt: i) }
+                TrackRow(track: track, number: track.trackNumber ?? i + 1) { player.play(a.tracks, startAt: i) }
             }
 
             if !a.tracks.isEmpty {
-                Text(tracksSummary(a.tracks))
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .listRowSeparator(.hidden)
-                    .padding(.top, 8)
+                VStack(alignment: .leading, spacing: 2) {
+                    if let year = a.year { Text("Released \(year)") }
+                    Text(tracksSummary(a.tracks))
+                }
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .listRowSeparator(.hidden)
+                .padding(.top, 8)
             }
         }
         .listStyle(.plain)

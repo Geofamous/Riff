@@ -7,6 +7,37 @@ extension Color {
     static let riff = Color(red: 0.98, green: 0.18, blue: 0.29)
 }
 
+// MARK: - Navigation helper
+
+/// Lets any song menu open that song's album in the current tab.
+struct OpenAlbumAction {
+    let open: (Album) -> Void
+    func callAsFunction(_ album: Album) { open(album) }
+}
+
+private struct OpenAlbumKey: EnvironmentKey {
+    static let defaultValue: OpenAlbumAction? = nil
+}
+
+extension EnvironmentValues {
+    var openAlbum: OpenAlbumAction? {
+        get { self[OpenAlbumKey.self] }
+        set { self[OpenAlbumKey.self] = newValue }
+    }
+}
+
+/// The small "E" shown next to explicit songs and albums.
+struct ExplicitBadge: View {
+    var body: some View {
+        Text("E")
+            .font(.system(size: 9, weight: .bold))
+            .foregroundStyle(Color(uiColor: .systemBackground))
+            .frame(width: 13, height: 13)
+            .background(Color.secondary, in: RoundedRectangle(cornerRadius: 2.5))
+            .accessibilityLabel("Explicit")
+    }
+}
+
 // MARK: - Artwork
 
 /// Fixed-size square artwork.
@@ -140,10 +171,13 @@ struct TrackRow: View {
                         }
                 }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(track.title)
-                        .lineLimit(1)
-                        .foregroundStyle(isCurrent ? Color.riff : Color.primary)
-                    if number == nil {
+                    HStack(spacing: 4) {
+                        Text(track.title)
+                            .lineLimit(1)
+                            .foregroundStyle(isCurrent ? Color.riff : Color.primary)
+                        if track.isExplicit { ExplicitBadge() }
+                    }
+                    if number == nil || (track.albumArtist != nil && track.artist != track.albumArtist) {
                         Text(track.artist)
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
@@ -177,8 +211,19 @@ struct TrackMenuItems: View {
     let track: Track
     @EnvironmentObject private var player: Player
     @EnvironmentObject private var library: Library
+    @Environment(\.openAlbum) private var openAlbum
 
     var body: some View {
+        if library.isSavedIndividually(track) {
+            Button(role: .destructive) { library.removeSong(track) } label: {
+                Label("Remove from Library", systemImage: "trash")
+            }
+        } else if !library.isInLibrary(track) {
+            Button { library.addSong(track) } label: {
+                Label("Add to Library", systemImage: "plus")
+            }
+        }
+        Divider()
         Button { player.playNext(track) } label: {
             Label("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward")
         }
@@ -194,6 +239,18 @@ struct TrackMenuItems: View {
                 ? Label("Undo Favorite", systemImage: "star.slash")
                 : Label("Favorite", systemImage: "star")
         }
+        if let albumId = track.albumId, let openAlbum {
+            Divider()
+            Button {
+                openAlbum(Album(browseId: albumId,
+                                title: track.album ?? "Album",
+                                artist: track.albumArtist ?? track.artist,
+                                year: track.year,
+                                thumbnailURL: track.thumbnailURL))
+            } label: {
+                Label("Go to Album", systemImage: "square.stack")
+            }
+        }
     }
 }
 
@@ -204,7 +261,10 @@ struct AlbumRow: View {
         HStack(spacing: 12) {
             Artwork(url: album.thumbnailURL, size: 56, corner: 6)
             VStack(alignment: .leading, spacing: 2) {
-                Text(album.title).lineLimit(1)
+                HStack(spacing: 4) {
+                    Text(album.title).lineLimit(1)
+                    if album.isExplicit { ExplicitBadge() }
+                }
                 Text(albumSubtitle(album))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
@@ -221,9 +281,12 @@ struct AlbumTile: View {
         VStack(alignment: .leading, spacing: 2) {
             SquareArtwork(url: album.thumbnailURL)
                 .padding(.bottom, 4)
-            Text(album.title)
-                .font(.subheadline)
-                .lineLimit(1)
+            HStack(spacing: 4) {
+                Text(album.title)
+                    .font(.subheadline)
+                    .lineLimit(1)
+                if album.isExplicit { ExplicitBadge() }
+            }
             Text(album.artist)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
@@ -232,8 +295,38 @@ struct AlbumTile: View {
     }
 }
 
+/// Grid tile for a single song in "Recently Added".
+struct SongTile: View {
+    let track: Track
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            SquareArtwork(url: track.thumbnailURL)
+                .overlay(alignment: .bottomTrailing) {
+                    Image(systemName: "music.note")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(6)
+                        .background(.black.opacity(0.45), in: Circle())
+                        .padding(6)
+                }
+                .padding(.bottom, 4)
+            HStack(spacing: 4) {
+                Text(track.title)
+                    .font(.subheadline)
+                    .lineLimit(1)
+                if track.isExplicit { ExplicitBadge() }
+            }
+            Text(track.artist)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+    }
+}
+
 func albumSubtitle(_ album: Album) -> String {
-    ["Album", album.artist, album.year ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+    [album.kind ?? "Album", album.artist, album.year ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
 }
 
 // MARK: - Album / playlist header
@@ -242,6 +335,7 @@ struct CollectionHeader<Art: View>: View {
     let title: String
     let subtitle: String
     var detail: String? = nil
+    var explicit = false
     let tracks: [Track]
     @ViewBuilder let art: () -> Art
     @EnvironmentObject private var player: Player
@@ -251,9 +345,12 @@ struct CollectionHeader<Art: View>: View {
             art()
                 .shadow(color: .black.opacity(0.25), radius: 16, y: 8)
                 .padding(.bottom, 14)
-            Text(title)
-                .font(.title2.bold())
-                .multilineTextAlignment(.center)
+            HStack(spacing: 6) {
+                Text(title)
+                    .font(.title2.bold())
+                    .multilineTextAlignment(.center)
+                if explicit { ExplicitBadge() }
+            }
             if !subtitle.isEmpty {
                 Text(subtitle)
                     .font(.title3)

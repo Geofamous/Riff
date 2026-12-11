@@ -4,12 +4,14 @@ private let gridColumns = [GridItem(.flexible(), spacing: 16), GridItem(.flexibl
 
 struct LibraryView: View {
     @EnvironmentObject private var library: Library
+    @EnvironmentObject private var player: Player
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 LibraryLink(title: "Playlists", icon: "music.note.list") { PlaylistsView() }
                 LibraryLink(title: "Albums", icon: "square.stack") { AlbumsView() }
+                LibraryLink(title: "Songs", icon: "music.note") { SongsView() }
                 LibraryLink(title: "Favorite Songs", icon: "star") { LikedSongsView() }
 
                 Text("Recently Added")
@@ -17,14 +19,22 @@ struct LibraryView: View {
                     .padding(.top, 28)
                     .padding(.bottom, 12)
 
-                if library.albums.isEmpty {
-                    Text("Albums you add show up here. Find one in Search and tap \(Image(systemName: "plus.circle.fill")).")
+                let recent = library.recentlyAdded
+                if recent.isEmpty {
+                    Text("Songs and albums you add show up here. Tap \(Image(systemName: "ellipsis")) on a song and choose Add to Library, or tap \(Image(systemName: "plus.circle.fill")) on an album.")
                         .foregroundStyle(.secondary)
                 } else {
                     LazyVGrid(columns: gridColumns, spacing: 20) {
-                        ForEach(library.albums.prefix(20)) { album in
-                            NavigationLink(value: album) { AlbumTile(album: album) }
-                                .buttonStyle(.plain)
+                        ForEach(recent) { item in
+                            switch item {
+                            case .album(let album):
+                                NavigationLink(value: album) { AlbumTile(album: album) }
+                                    .buttonStyle(.plain)
+                            case .song(let track):
+                                Button { player.play([track]) } label: { SongTile(track: track) }
+                                    .buttonStyle(.plain)
+                                    .contextMenu { TrackMenuItems(track: track) }
+                            }
                         }
                     }
                 }
@@ -138,6 +148,47 @@ struct AlbumsView: View {
             }
         }
         .navigationTitle("Albums")
+    }
+}
+
+struct SongsView: View {
+    @EnvironmentObject private var library: Library
+    @EnvironmentObject private var player: Player
+
+    var body: some View {
+        let songs = library.allSongs
+        List {
+            if songs.isEmpty {
+                ContentUnavailableView("No Songs",
+                                       systemImage: "music.note",
+                                       description: Text("Tap \(Image(systemName: "ellipsis")) on any song and choose Add to Library."))
+                    .listRowSeparator(.hidden)
+            } else {
+                HStack(spacing: 14) {
+                    PillButton(title: "Play", icon: "play.fill") { player.play(songs) }
+                    PillButton(title: "Shuffle", icon: "shuffle") { player.play(songs.shuffled()) }
+                }
+                .listRowSeparator(.hidden)
+            }
+            ForEach(Array(songs.enumerated()), id: \.element.id) { i, track in
+                TrackRow(track: track) { player.play(songs, startAt: i) }
+                    .swipeActions {
+                        if library.isSavedIndividually(track) {
+                            Button(role: .destructive) { library.removeSong(track) } label: {
+                                Label("Remove", systemImage: "trash")
+                            }
+                        }
+                    }
+            }
+            if !songs.isEmpty {
+                Text(tracksSummary(songs))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .listRowSeparator(.hidden)
+            }
+        }
+        .listStyle(.plain)
+        .navigationTitle("Songs")
     }
 }
 
