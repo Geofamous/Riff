@@ -169,7 +169,7 @@ struct TrackRow: View {
                     .font(.subheadline.monospacedDigit())
                     .frame(width: 24)
                 } else {
-                    Artwork(url: track.thumbnailURL, size: 48, corner: 6, key: track.artKey)
+                    Artwork(url: track.thumbnailURL, size: 44, corner: 5, key: track.artKey)
                         .overlay {
                             if isCurrent {
                                 ZStack {
@@ -195,6 +195,8 @@ struct TrackRow: View {
                             .lineLimit(1)
                     }
                 }
+                // Divider starts under the title, not at the screen edge (like Apple Music).
+                .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
                 Spacer(minLength: 0)
             }
             .contentShape(Rectangle())
@@ -207,11 +209,12 @@ struct TrackRow: View {
                     Image(systemName: "ellipsis")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.secondary)
-                        .frame(width: 32, height: 40)
+                        .frame(width: 32, height: 32)
                         .contentShape(Rectangle())
                 }
             }
         }
+        .listRowInsets(EdgeInsets(top: number == nil ? 5 : 2, leading: 16, bottom: number == nil ? 5 : 2, trailing: 10))
         .contextMenu {
             if showsMenu { TrackMenuItems(track: track) }
         }

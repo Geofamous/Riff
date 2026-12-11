@@ -16,6 +16,8 @@ struct SearchView: View {
     @State private var isSearching = false
     @State private var errorText: String?
     @State private var searchTask: Task<Void, Never>?
+    @State private var suggestions: [String] = []
+    @State private var submitted = ""
 
     private var recents: [String] { recentRaw.split(separator: "\n").map(String.init) }
     private var hasResults: Bool { !songs.isEmpty || !albums.isEmpty }
@@ -76,6 +78,23 @@ struct SearchView: View {
         .listStyle(.plain)
         .navigationTitle("Search")
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Artists, Songs, Albums")
+        .searchSuggestions {
+            ForEach(suggestions, id: \.self) { suggestion in
+                Button {
+                    query = suggestion
+                    search()
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: recents.contains(suggestion) ? "clock.arrow.circlepath" : "magnifyingglass")
+                            .foregroundStyle(.secondary)
+                        Text(suggestion).foregroundStyle(.primary)
+                        Spacer()
+                        Image(systemName: "arrow.up.left").font(.footnote).foregroundStyle(.tertiary)
+                    }
+                }
+            }
+        }
+        .task(id: query) { await loadSuggestions() }
         .onSubmit(of: .search) { search() }
         .onChange(of: kind) { search() }
         .onChange(of: query) {
@@ -97,6 +116,19 @@ struct SearchView: View {
         }
     }
 
+    /// Recent searches that match first, then YouTube Music's suggestions; waits for a short pause in typing.
+    private func loadSuggestions() async {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty, q != submitted else { suggestions = []; return }
+        try? await Task.sleep(nanoseconds: 250_000_000)
+        guard !Task.isCancelled else { return }
+        let local = recents.filter { $0.localizedCaseInsensitiveContains(q) }.prefix(3)
+        let remote = (try? await InnerTube.suggestions(q)) ?? []
+        guard !Task.isCancelled else { return }
+        var seen = Set<String>()
+        suggestions = Array((Array(local) + remote).filter { seen.insert($0.lowercased()).inserted }.prefix(8))
+    }
+
     private func remember(_ q: String) {
         var list = recents.filter { $0.caseInsensitiveCompare(q) != .orderedSame }
         list.insert(q, at: 0)
@@ -106,6 +138,8 @@ struct SearchView: View {
     private func search() {
         let q = query.trimmingCharacters(in: .whitespaces)
         guard !q.isEmpty else { return }
+        submitted = q
+        suggestions = []
         remember(q)
         searchTask?.cancel()
         isSearching = true
