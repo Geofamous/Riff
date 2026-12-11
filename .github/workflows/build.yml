@@ -7,7 +7,14 @@ on:
 
 jobs:
   build:
-    runs-on: macos-26-intel
+    # Ask for both kinds of GitHub Mac; GitHub is often short of one of them.
+    # Each one that gets a machine produces its own downloadable copy of the app.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-26-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v5
 
@@ -40,5 +47,5 @@ jobs:
 
       - uses: actions/upload-artifact@v5
         with:
-          name: Riff-ipa
+          name: Riff-ipa-${{ matrix.os }}
           path: Riff.ipa
