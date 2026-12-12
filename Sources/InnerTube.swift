@@ -41,6 +41,20 @@ enum InnerTube {
             .filter { seen.insert($0.browseId).inserted }
     }
 
+    /// If this ID is a music video (or a fan upload), returns the studio audio track YouTube Music
+    /// links it to (its Song/Video switch), plus that track's length. Nil when there is no audio
+    /// version or the ID already is one.
+    static func audioVersion(of videoId: String) async -> (id: String, length: Double?)? {
+        guard let json = try? await post("next", ["videoId": videoId, "isAudioOnly": true]),
+              let panel = findAll("playlistPanelRenderer", in: json).first,
+              let first = (panel["contents"] as? [Any])?.first else { return nil }
+        // The first queue entry is the requested song; its counterpart (if any) is nested inside it.
+        let versions = findAll("playlistPanelVideoRenderer", in: first)
+        guard let audio = versions.first(where: { findValue("musicVideoType", in: $0) as? String == "MUSIC_VIDEO_TYPE_ATV" }),
+              let id = audio["videoId"] as? String, id != videoId else { return nil }
+        return (id, parseDuration(text(audio["lengthText"])))
+    }
+
     /// The real length of a song in seconds, for songs whose list entry didn't include it.
     static func lengthSeconds(_ videoId: String) async -> Double? {
         guard let json = try? await post("player", ["videoId": videoId]),
@@ -206,7 +220,8 @@ enum InnerTube {
                      thumbnailURL: bestThumbnail(in: item) ?? fallbackArt,
                      duration: duration,
                      year: plain.first(where: isYear),
-                     explicit: hasExplicitBadge(item))
+                     explicit: hasExplicitBadge(item),
+                     videoType: findValue("musicVideoType", in: item) as? String)
     }
 
     private static func parseAlbumItem(_ item: [String: Any]) -> Album? {

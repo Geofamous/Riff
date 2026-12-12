@@ -33,6 +33,9 @@ final class Player: ObservableObject {
     private var statusObservation: NSKeyValueObservation?
     private var loadTask: Task<Void, Never>?
     private var urlCache: [String: (url: URL, expires: Date)] = [:]
+    /// Song ID -> ID of its studio audio track (same ID when it already is one).
+    private var audioIds: [String: (id: String, length: Double?)] = [:]
+    private var currentPlayId: String?
     private var retried: Set<String> = []
     private var artwork: MPMediaItemArtwork?
     private var lyricsCache: [String: LyricsState] = [:]
@@ -174,7 +177,10 @@ final class Player: ObservableObject {
         loadTask = Task { [weak self] in
             guard let self else { return }
             do {
-                let url = try await self.streamURL(for: track.videoId)
+                let playId = await self.audioTrackId(for: track)
+                guard !Task.isCancelled, self.current?.videoId == track.videoId else { return }
+                self.currentPlayId = playId
+                let url = try await self.streamURL(for: playId)
                 guard !Task.isCancelled, self.current?.videoId == track.videoId else { return }
                 self.start(url: url, for: track)
             } catch {
@@ -202,7 +208,7 @@ final class Player: ObservableObject {
     /// Stream URLs expire after a few hours. If one fails, fetch a fresh URL once before giving up.
     private func streamFailed(_ track: Track) {
         guard current?.videoId == track.videoId else { return }
-        urlCache[track.videoId] = nil
+        urlCache[currentPlayId ?? track.videoId] = nil
         if retried.insert(track.videoId).inserted {
             loadCurrent()
         } else {
@@ -244,8 +250,31 @@ final class Player: ObservableObject {
 
     private func prefetchNext() {
         guard hasNext else { return }
-        let id = queue[index + 1].videoId
-        Task { [weak self] in _ = try? await self?.streamURL(for: id) }
+        let next = queue[index + 1]
+        Task { [weak self] in
+            guard let self else { return }
+            let id = await self.audioTrackId(for: next, adjustLength: false)
+            _ = try? await self.streamURL(for: id)
+        }
+    }
+
+    /// Plays the studio audio track instead of a music video's soundtrack whenever YouTube Music
+    /// has one, and takes that track's real length.
+    private func audioTrackId(for track: Track, adjustLength: Bool = true) async -> String {
+        if track.isAudioTrack { return track.videoId }
+        let audio: (id: String, length: Double?)
+        if let known = audioIds[track.videoId] {
+            audio = known
+        } else {
+            audio = await InnerTube.audioVersion(of: track.videoId) ?? (id: track.videoId, length: nil)
+            audioIds[track.videoId] = audio
+        }
+        if adjustLength, let length = audio.length, current?.videoId == track.videoId {
+            knownDuration = length
+            duration = length
+            updateNowPlaying()
+        }
+        return audio.id
     }
 
     private func tick(_ time: CMTime) {
@@ -288,7 +317,8 @@ final class Player: ObservableObject {
     private func loadLength(for track: Track) {
         Task { [weak self] in
             guard let seconds = await InnerTube.lengthSeconds(track.videoId),
-                  let self, self.current?.videoId == track.videoId else { return }
+                  let self, self.current?.videoId == track.videoId,
+                  self.knownDuration == nil else { return }   // the audio track's length may already be in
             self.knownDuration = seconds
             self.duration = seconds
             self.updateNowPlaying()

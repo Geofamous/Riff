@@ -16,8 +16,12 @@ struct Track: Identifiable, Codable, Hashable {
     var explicit: Bool?
     var addedAt: Date?
     var genre: String?
+    /// YouTube Music's kind of upload: "MUSIC_VIDEO_TYPE_ATV" is the studio audio track,
+    /// "MUSIC_VIDEO_TYPE_OMV" an official music video, "MUSIC_VIDEO_TYPE_UGC" a user upload.
+    var videoType: String?
 
     var isExplicit: Bool { explicit ?? false }
+    var isAudioTrack: Bool { videoType == "MUSIC_VIDEO_TYPE_ATV" }
 
     /// Fills in anything this track is missing from a richer copy of the same song
     /// (for example the version on its album page).
